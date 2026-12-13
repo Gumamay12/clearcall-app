@@ -2,9 +2,13 @@ package com.privatecall.clearcall
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -21,12 +25,16 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.webkit.WebViewAssetLoader
+import org.json.JSONObject
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private lateinit var audioManager: AudioManager
     private var pendingWebPermissionRequest: PermissionRequest? = null
+    private var pendingDeepLinkRoom: String? = null
+    private var pendingDeepLinkPass: String? = null
+    private var pageLoaded = false
 
     private val requiredPermissions = arrayOf(
         Manifest.permission.CAMERA,
@@ -42,15 +50,13 @@ class MainActivity : AppCompatActivity() {
                 req.grant(req.resources)
                 pendingWebPermissionRequest = null
             }
-            if (webView.url == null) {
-                loadApp()
-            }
+            if (webView.url == null) loadApp()
         } else {
             pendingWebPermissionRequest?.deny()
             pendingWebPermissionRequest = null
             Toast.makeText(
                 this,
-                "Kailangan ang Camera at Microphone permission para gumana ang video call.",
+                "Kailangan ang Camera at Microphone permission para gumana ang ClearCall.",
                 Toast.LENGTH_LONG
             ).show()
         }
@@ -61,6 +67,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        parseDeepLink(intent)
 
         webView = WebView(this)
         setContentView(webView)
@@ -88,6 +95,12 @@ class MainActivity : AppCompatActivity() {
             ): WebResourceResponse? {
                 return assetLoader.shouldInterceptRequest(request.url)
             }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                pageLoaded = true
+                deliverPendingDeepLink()
+            }
         }
 
         webView.webChromeClient = object : WebChromeClient() {
@@ -107,6 +120,36 @@ class MainActivity : AppCompatActivity() {
             loadApp()
         } else {
             permissionLauncher.launch(requiredPermissions)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        parseDeepLink(intent)
+        deliverPendingDeepLink()
+    }
+
+    private fun parseDeepLink(intent: Intent?) {
+        val data: Uri? = intent?.data
+        if (data != null && data.scheme == "clearcall" && data.host == "join") {
+            pendingDeepLinkRoom = data.getQueryParameter("room")
+            pendingDeepLinkPass = data.getQueryParameter("pass")
+        }
+    }
+
+    private fun deliverPendingDeepLink() {
+        if (!pageLoaded) return
+        val r = pendingDeepLinkRoom
+        val p = pendingDeepLinkPass
+        if (!r.isNullOrBlank()) {
+            val payload = JSONObject().apply {
+                put("room", r)
+                put("pass", p ?: "")
+            }.toString()
+            webView.evaluateJavascript("window.onClearCallDeepLink && window.onClearCallDeepLink($payload);", null)
+            pendingDeepLinkRoom = null
+            pendingDeepLinkPass = null
         }
     }
 
@@ -138,15 +181,25 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun setSpeaker(enabled: Boolean) {
+            runOnUiThread { setSpeakerphone(enabled) }
+        }
+
+        @JavascriptInterface
+        fun shareInvite(text: String) {
             runOnUiThread {
-                setSpeakerphone(enabled)
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    putExtra(Intent.EXTRA_TEXT, text)
+                    type = "text/plain"
+                }
+                startActivity(Intent.createChooser(sendIntent, "Send ClearCall Invite"))
             }
         }
 
         @JavascriptInterface
-        fun showToast(message: String) {
+        fun copyText(text: String) {
             runOnUiThread {
-                Toast.makeText(this@MainActivity, message, Toast.LENGTH_SHORT).show()
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("ClearCall Invite", text))
             }
         }
     }

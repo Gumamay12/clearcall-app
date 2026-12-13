@@ -3,191 +3,252 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>ClearCall Private</title>
+  <title>ClearCall</title>
   <link rel="stylesheet" href="styles.css" />
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 </head>
 <body>
-  <!-- LOBBY SCREEN -->
+
+  <!-- LOBBY SCREEN: FULL-BLEED CAMERA + FLOATING GLASS SHEET -->
   <section id="lobby-screen" class="screen active">
-    <div class="lobby-header">
-      <div class="brand-badge">
-        <span class="brand-dot"></span>
-        <span>PRIVATE ENCRYPTED CALL</span>
+    <video id="lobby-preview" class="full-bg-video" autoplay playsinline muted></video>
+    <div class="bg-vignette"></div>
+
+    <!-- Top Minimal Header -->
+    <header class="lobby-top">
+      <div class="brand-lockup">
+        <span class="brand-mark"></span>
+        <div>
+          <div class="brand-name">ClearCall</div>
+          <div class="brand-sub" id="lobby-active-filter">Original • Auto-Enhance ON</div>
+        </div>
       </div>
-      <h1>ClearCall</h1>
-      <p class="subtitle">Malinaw kahit mahina ang signal • 18 Pro Filters • AI Voice Isolation</p>
+      <div class="top-icon-group">
+        <button id="lobby-flip-btn" class="glass-icon-btn" aria-label="Switch Camera">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+        </button>
+        <button id="open-lobby-filters-btn" class="glass-icon-btn" aria-label="Filters">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M4.93 4.93l2.12 2.12m9.9 9.9 2.12 2.12M2 12h3m14 0h3M4.93 19.07l2.12-2.12m9.9-9.9 2.12-2.12"/></svg>
+        </button>
+        <button id="open-settings-btn" class="glass-icon-btn" aria-label="Settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Quick Studio Pills Above Card -->
+    <div class="lobby-floating-pills">
+      <button id="lobby-enhance-btn" class="status-pill active">
+        <span class="dot"></span> Auto-Enhance
+      </button>
+      <button id="lobby-nc-btn" class="status-pill active">
+        <span class="dot"></span> Noise Cancel
+      </button>
     </div>
 
-    <div class="preview-card">
-      <video id="lobby-preview" autoplay playsinline muted></video>
-      <div class="preview-overlay-top">
-        <span id="lobby-filter-badge" class="pill-badge">Original</span>
-        <button id="lobby-flip-btn" class="icon-pill" title="Flip Camera">🔄</button>
-      </div>
-      <div class="preview-overlay-bottom">
-        <button id="lobby-enhance-btn" class="toggle-chip active">✨ Auto-Enhance: ON</button>
-        <button id="lobby-nc-btn" class="toggle-chip active">🎙️ Noise Cancel: ON</button>
-      </div>
-    </div>
-
-    <div class="form-card">
-      <div class="field-group">
-        <label for="display-name">Iyong Pangalan</label>
-        <input id="display-name" type="text" placeholder="Hal. Juan" maxlength="24" />
+    <!-- Bottom Glass Control Card -->
+    <div class="lobby-sheet">
+      <div class="mode-tabs" role="tablist">
+        <button id="tab-create" class="mode-tab active" data-tab="create">Create Room</button>
+        <button id="tab-join" class="mode-tab" data-tab="join">Join Room</button>
       </div>
 
-      <div class="field-row">
-        <div class="field-group">
-          <label for="room-code">Private Room Code</label>
-          <input id="room-code" type="text" placeholder="Hal. bahay2026" maxlength="32" />
+      <div class="input-stack">
+        <div class="input-row">
+          <div class="input-box">
+            <label for="display-name">Your Name</label>
+            <input id="display-name" type="text" placeholder="e.g. Alex" maxlength="20" />
+          </div>
+          <div class="input-box">
+            <label for="room-code">Room Name</label>
+            <input id="room-code" type="text" placeholder="e.g. family" maxlength="24" />
+          </div>
         </div>
-        <div class="field-group">
-          <label for="room-pass">Passcode</label>
-          <input id="room-pass" type="password" placeholder="Secret PIN" maxlength="32" />
-        </div>
-      </div>
 
-      <div class="field-group">
-        <label>Signal Mode (Puwedeng palitan habang nasa call)</label>
-        <div class="segmented-control" id="lobby-signal-mode">
-          <button type="button" data-mode="auto" class="seg-btn active">Auto HD</button>
-          <button type="button" data-mode="weak" class="seg-btn">Weak Signal (Sharp)</button>
-          <button type="button" data-mode="audio" class="seg-btn">Audio Only</button>
+        <div class="input-row single-with-btn">
+          <div class="input-box">
+            <label for="room-pass">Passcode</label>
+            <input id="room-pass" type="text" placeholder="e.g. 4829" maxlength="20" />
+          </div>
+          <button id="gen-code-btn" class="subtle-action-btn" type="button">Random</button>
         </div>
       </div>
 
-      <button id="join-btn" class="primary-btn">Sumali / Simulan ang Tawag</button>
-      <div class="lobby-footer-actions">
-        <button id="open-lobby-filters-btn" class="ghost-btn">🎨 Subukan ang 18 Filters</button>
-        <button id="open-settings-btn" class="ghost-btn">⚙️ TURN / Signal Settings</button>
+      <div class="signal-selector" id="lobby-signal-mode">
+        <button type="button" data-mode="auto" class="sig-opt active">Auto HD</button>
+        <button type="button" data-mode="weak" class="sig-opt">Low-Signal Sharp</button>
+        <button type="button" data-mode="audio" class="sig-opt">Audio Only</button>
       </div>
+
+      <div class="cta-row">
+        <button id="start-call-btn" class="primary-cta">Create Private Room</button>
+      </div>
+      <p id="mode-helper-text" class="helper-note">You host the room. Share the invite link or code so others join you directly.</p>
     </div>
   </section>
 
   <!-- ACTIVE CALL SCREEN -->
   <section id="call-screen" class="screen">
     <div id="remote-grid" class="remote-grid count-0">
-      <div id="waiting-state" class="waiting-state">
-        <div class="pulse-ring"></div>
-        <h2 id="waiting-room-label">Naghihintay ng kausap...</h2>
-        <p>Ibigay ang parehong <strong>Room Code</strong> at <strong>Passcode</strong> sa kausap mo.</p>
+      <div id="waiting-state" class="waiting-overlay">
+        <div class="radar-circle">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
+        </div>
+        <h2 id="waiting-title">Room Ready</h2>
+        <p id="waiting-desc">Share the invite link or code so your caller can join.</p>
+        <div class="waiting-code-box">
+          <div><span class="lbl">ROOM</span><strong id="wait-room-val">-</strong></div>
+          <div class="divider-v"></div>
+          <div><span class="lbl">PASSCODE</span><strong id="wait-pass-val">-</strong></div>
+        </div>
+        <button id="wait-share-btn" class="share-cta-btn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+          Share Invite Link &amp; Code
+        </button>
       </div>
     </div>
 
-    <!-- Local Draggable PiP -->
+    <!-- Local Self-View PiP -->
     <div id="local-pip" class="local-pip">
       <video id="local-video" autoplay playsinline muted></video>
-      <div class="pip-badges">
-        <span id="pip-enhance-tag" class="mini-tag">✨</span>
-      </div>
+      <div id="pip-enhance-dot" class="pip-dot" title="Auto-Enhance Active"></div>
     </div>
 
-    <!-- Top Call HUD -->
-    <div class="call-top-bar">
-      <div class="call-info">
-        <span id="call-room-title" class="room-title">Room</span>
-        <span id="call-timer" class="call-timer">00:00</span>
+    <!-- Top Minimal Call Bar -->
+    <header class="call-top">
+      <div class="call-meta">
+        <div class="call-title-row">
+          <span id="call-room-title" class="call-room-name">Room</span>
+          <span id="call-role-pill" class="role-pill">HOST</span>
+        </div>
+        <div class="call-sub-row">
+          <span id="call-timer">00:00</span>
+          <span class="sep">•</span>
+          <span id="net-badge" class="net-status good">Ready</span>
+        </div>
       </div>
-      <div class="signal-hud">
-        <span id="net-badge" class="net-badge good">● Connecting</span>
-        <button id="signal-cycle-btn" class="hud-chip">Auto HD</button>
+      <div class="call-top-actions">
+        <button id="top-share-btn" class="glass-icon-btn sm" aria-label="Share Invite">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+        </button>
+        <button id="signal-cycle-btn" class="signal-pill-btn">Auto HD</button>
       </div>
+    </header>
+
+    <!-- Compact Quick Feature Strip -->
+    <div class="call-feature-strip">
+      <button id="call-enhance-btn" class="mini-toggle active">Auto-Enhance</button>
+      <button id="call-nc-btn" class="mini-toggle active">Noise Cancel</button>
+      <button id="speaker-btn" class="mini-toggle active">Speaker</button>
     </div>
 
-    <!-- Bottom Quick Toggles -->
-    <div class="quick-strip">
-      <button id="call-enhance-btn" class="quick-pill active">✨ Enhance ON</button>
-      <button id="call-nc-btn" class="quick-pill active">🎙️ Noise Cancel ON</button>
-      <button id="call-filter-btn" class="quick-pill">🎨 Filters</button>
-    </div>
-
-    <!-- Main Call Controls -->
-    <div class="call-controls">
-      <button id="mute-btn" class="ctrl-btn" title="Mute Mic">🎤</button>
-      <button id="cam-btn" class="ctrl-btn" title="Toggle Camera">📹</button>
-      <button id="flip-btn" class="ctrl-btn" title="Flip Camera">🔄</button>
-      <button id="speaker-btn" class="ctrl-btn active" title="Speaker">🔊</button>
-      <button id="end-btn" class="ctrl-btn danger" title="End Call">📞</button>
-    </div>
+    <!-- Bottom Translucent Dock -->
+    <nav class="call-dock">
+      <button id="mute-btn" class="dock-btn" aria-label="Mute">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+      </button>
+      <button id="cam-btn" class="dock-btn" aria-label="Camera">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
+      </button>
+      <button id="flip-btn" class="dock-btn" aria-label="Flip Camera">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+      </button>
+      <button id="call-filter-btn" class="dock-btn" aria-label="Filters">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M4.93 4.93l2.12 2.12m9.9 9.9 2.12 2.12M2 12h3m14 0h3M4.93 19.07l2.12-2.12m9.9-9.9 2.12-2.12"/></svg>
+      </button>
+      <button id="end-btn" class="dock-btn end" aria-label="End Call">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/><line x1="23" y1="1" x2="1" y2="23"/></svg>
+      </button>
+    </nav>
   </section>
 
-  <!-- FILTER STUDIO BOTTOM SHEET -->
-  <div id="filter-sheet" class="bottom-sheet hidden">
-    <div class="sheet-backdrop" id="filter-backdrop"></div>
-    <div class="sheet-panel">
-      <div class="sheet-handle"></div>
-      <div class="sheet-header">
+  <!-- STUDIO FILTER SHEET -->
+  <div id="filter-sheet" class="sheet-modal hidden">
+    <div class="sheet-dim" id="filter-backdrop"></div>
+    <div class="sheet-card">
+      <div class="sheet-bar"></div>
+      <div class="sheet-top">
         <div>
-          <h3>Filter Studio (18 Pro Shaders)</h3>
-          <p class="sheet-sub">Live GPU filter • Kita rin ng kausap mo</p>
+          <h3>Studio Filters</h3>
+          <p>Natural film-grade shaders • Live to remote caller</p>
         </div>
-        <button id="close-filter-sheet" class="close-btn">✕</button>
+        <div class="sheet-top-right">
+          <button id="compare-hold-btn" class="compare-btn">Hold: Original</button>
+          <button id="close-filter-sheet" class="icon-close">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
       </div>
 
-      <div class="enhance-banner">
+      <div class="enhance-row">
         <div>
-          <strong>✨ Auto-Enhance</strong>
-          <small>Shadow lift + Clarity sharpen + Skin balance</small>
+          <div class="row-title">Studio Auto-Enhance</div>
+          <div class="row-sub">Soft shadow recovery, low-light denoise &amp; natural skin balance</div>
         </div>
-        <label class="switch">
+        <label class="ios-switch">
           <input type="checkbox" id="sheet-enhance-toggle" checked />
-          <span class="slider"></span>
+          <span class="ios-track"></span>
         </label>
       </div>
 
-      <div class="intensity-row">
-        <span>Filter Strength</span>
-        <input type="range" id="filter-intensity" min="0" max="100" value="85" />
-        <span id="intensity-val">85%</span>
+      <div class="slider-row">
+        <span>Strength</span>
+        <input type="range" id="filter-intensity" min="0" max="100" value="75" />
+        <span id="intensity-val">75%</span>
       </div>
 
-      <div class="category-tabs" id="filter-categories">
-        <button class="cat-tab active" data-cat="all">All (19)</button>
-        <button class="cat-tab" data-cat="portrait">Portrait</button>
-        <button class="cat-tab" data-cat="cinematic">Cinematic</button>
-        <button class="cat-tab" data-cat="clarity">Low-Light</button>
-        <button class="cat-tab" data-cat="moody">Moody</button>
+      <div class="cat-bar" id="filter-categories">
+        <button class="cat-pill active" data-cat="all">All</button>
+        <button class="cat-pill" data-cat="portrait">Portrait</button>
+        <button class="cat-pill" data-cat="cinematic">Cinematic</button>
+        <button class="cat-pill" data-cat="clarity">Low-Light</button>
+        <button class="cat-pill" data-cat="moody">Editorial</button>
       </div>
 
-      <div class="filter-grid" id="filter-grid"></div>
+      <div class="filter-strip" id="filter-grid"></div>
     </div>
   </div>
 
-  <!-- TURN / ADVANCED SETTINGS MODAL -->
-  <div id="settings-modal" class="bottom-sheet hidden">
-    <div class="sheet-backdrop" id="settings-backdrop"></div>
-    <div class="sheet-panel">
-      <div class="sheet-handle"></div>
-      <div class="sheet-header">
+  <!-- SETTINGS SHEET -->
+  <div id="settings-modal" class="sheet-modal hidden">
+    <div class="sheet-dim" id="settings-backdrop"></div>
+    <div class="sheet-card">
+      <div class="sheet-bar"></div>
+      <div class="sheet-top">
         <div>
-          <h3>Advanced Signal & TURN Relay</h3>
-          <p class="sheet-sub">Optional: Gamitin kung mahigpit ang mobile data NAT</p>
+          <h3>Audio &amp; Network</h3>
+          <p>Noise cancellation sensitivity &amp; optional custom TURN relay</p>
         </div>
-        <button id="close-settings-modal" class="close-btn">✕</button>
+        <button id="close-settings-modal" class="icon-close">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
       </div>
 
-      <div class="field-group">
-        <label for="turn-url">Custom TURN URL (Optional)</label>
+      <div class="slider-block">
+        <div class="slider-header">
+          <span>Noise Gate Sensitivity</span>
+          <strong id="nc-strength-val">55%</strong>
+        </div>
+        <input type="range" id="nc-strength" min="10" max="100" value="55" />
+        <small>Higher values block stronger fan/street noise between sentences.</small>
+      </div>
+
+      <div class="input-box">
+        <label for="turn-url">Custom TURN Server URL (Optional)</label>
         <input id="turn-url" type="text" placeholder="turn:a.relay.metered.ca:443" />
       </div>
-      <div class="field-row">
-        <div class="field-group">
-          <label for="turn-user">TURN Username</label>
+      <div class="input-row">
+        <div class="input-box">
+          <label for="turn-user">Username</label>
           <input id="turn-user" type="text" placeholder="Optional" />
         </div>
-        <div class="field-group">
-          <label for="turn-pass">TURN Credential</label>
+        <div class="input-box">
+          <label for="turn-pass">Credential</label>
           <input id="turn-pass" type="password" placeholder="Optional" />
         </div>
       </div>
-      <div class="field-group">
-        <label for="nc-strength">Noise Gate Sensitivity (Para sa Electric Fan / Ingay)</label>
-        <input type="range" id="nc-strength" min="1" max="100" value="55" />
-        <small id="nc-strength-label">Balanced (55%) — Malinis ang boses, tanggal ang fan noise</small>
-      </div>
 
-      <button id="save-settings-btn" class="primary-btn">I-save ang Settings</button>
+      <button id="save-settings-btn" class="primary-cta">Save Settings</button>
     </div>
   </div>
 

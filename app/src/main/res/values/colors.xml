@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg_dark">#090C14</color>
-    <color name="accent_teal">#00E5B8</color>
-    <color name="accent_blue">#3B82F6</color>
+    <color name="bg_dark">#07090F</color>
+    <color name="accent_emerald">#10B981</color>
 </resources>

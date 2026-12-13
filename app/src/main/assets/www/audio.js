@@ -1,11 +1,10 @@
-// Pro Voice Noise Cancellation Pipeline (WebAudio DSP + Adaptive Noise Gate)
-// Pairs with WebRTC native AEC/NS/AGC to suppress electric fans, rain, and street noise.
+// ClearCall Pro Voice Isolation Pipeline (WebAudio DSP + Adaptive Noise Gate)
 
 class ProAudioEngine {
   constructor() {
     this.ctx = null;
     this.enabled = true;
-    this.sensitivity = 0.55; // 0.01 to 1.0
+    this.sensitivity = 0.55;
     this.destination = null;
     this.sourceNode = null;
     this.highPass = null;
@@ -25,33 +24,28 @@ class ProAudioEngine {
       this.ctx = new AudioCtx({ latencyHint: "interactive" });
       this.destination = this.ctx.createMediaStreamDestination();
 
-      // 1. Cut low-frequency rumble (electric fan, wind, AC hum) below 95Hz
       this.highPass = this.ctx.createBiquadFilter();
       this.highPass.type = "highpass";
       this.highPass.frequency.value = 95;
       this.highPass.Q.value = 0.85;
 
-      // 2. Boost human vocal clarity around 3.0kHz
       this.presenceEQ = this.ctx.createBiquadFilter();
       this.presenceEQ.type = "peaking";
-      this.presenceEQ.frequency.value = 3000;
-      this.presenceEQ.gain.value = 3.2;
+      this.presenceEQ.frequency.value = 2900;
+      this.presenceEQ.gain.value = 3.0;
       this.presenceEQ.Q.value = 1.1;
 
-      // 3. Soft low-pass at 7.8kHz to remove high static hiss
       this.lowPass = this.ctx.createBiquadFilter();
       this.lowPass.type = "lowpass";
       this.lowPass.frequency.value = 7800;
 
-      // 4. Dynamics compressor so soft voices remain clear
       this.compressor = this.ctx.createDynamicsCompressor();
-      this.compressor.threshold.value = -26;
+      this.compressor.threshold.value = -25;
       this.compressor.knee.value = 18;
-      this.compressor.ratio.value = 4.5;
+      this.compressor.ratio.value = 4.2;
       this.compressor.attack.value = 0.004;
       this.compressor.release.value = 0.18;
 
-      // 5. Adaptive noise gate
       this.gateGain = this.ctx.createGain();
       this.gateGain.gain.value = 1.0;
 
@@ -85,7 +79,6 @@ class ProAudioEngine {
     if (this.ctx.state === "suspended") {
       this.ctx.resume().catch(() => {});
     }
-
     return this.destination.stream;
   }
 
@@ -94,8 +87,8 @@ class ProAudioEngine {
     this._updateRouting();
   }
 
-  setSensitivity(val0to1) {
-    this.sensitivity = Math.max(0.05, Math.min(1.0, val0to1));
+  setSensitivity(v) {
+    this.sensitivity = Math.max(0.05, Math.min(1.0, v));
   }
 
   _updateRouting() {
@@ -120,28 +113,18 @@ class ProAudioEngine {
         sum += v * v;
       }
       const rms = Math.sqrt(sum / data.length);
-      // Threshold scales smoothly with user sensitivity
-      const threshold = 0.008 + this.sensitivity * 0.032;
-
+      const threshold = 0.008 + this.sensitivity * 0.030;
       const now = this.ctx.currentTime;
+
       if (rms >= threshold) {
-        holdCounter = 9; // ~270ms smooth hold so speech endings aren't clipped
+        holdCounter = 10;
         this.gateGain.gain.setTargetAtTime(1.0, now, 0.012);
       } else if (holdCounter > 0) {
         holdCounter--;
       } else {
-        // Attenuate steady background noise (electric fan/rain) by ~92%
-        this.gateGain.gain.setTargetAtTime(0.08, now, 0.06);
+        this.gateGain.gain.setTargetAtTime(0.07, now, 0.06);
       }
     }, 30);
-  }
-
-  stop() {
-    if (this.monitorTimer) clearInterval(this.monitorTimer);
-    if (this.ctx) {
-      this.ctx.close().catch(() => {});
-      this.ctx = null;
-    }
   }
 }
 
