@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -36,3 +39,11 @@ jobs:
           name: ClearCall-Private-APK
           path: ClearCall-Private.apk
           retention-days: 30
+
+      - name: Auto-Publish Direct Download Link
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: ClearCall Latest APK
+          files: ClearCall-Private.apk
+          make_latest: true
