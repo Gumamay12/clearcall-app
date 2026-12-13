@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>ClearCall Private</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+</head>
+<body>
+  <!-- LOBBY SCREEN -->
+  <section id="lobby-screen" class="screen active">
+    <div class="lobby-header">
+      <div class="brand-badge">
+        <span class="brand-dot"></span>
+        <span>PRIVATE ENCRYPTED CALL</span>
+      </div>
+      <h1>ClearCall</h1>
+      <p class="subtitle">Malinaw kahit mahina ang signal • 18 Pro Filters • AI Voice Isolation</p>
+    </div>
+
+    <div class="preview-card">
+      <video id="lobby-preview" autoplay playsinline muted></video>
+      <div class="preview-overlay-top">
+        <span id="lobby-filter-badge" class="pill-badge">Original</span>
+        <button id="lobby-flip-btn" class="icon-pill" title="Flip Camera">🔄</button>
+      </div>
+      <div class="preview-overlay-bottom">
+        <button id="lobby-enhance-btn" class="toggle-chip active">✨ Auto-Enhance: ON</button>
+        <button id="lobby-nc-btn" class="toggle-chip active">🎙️ Noise Cancel: ON</button>
+      </div>
+    </div>
+
+    <div class="form-card">
+      <div class="field-group">
+        <label for="display-name">Iyong Pangalan</label>
+        <input id="display-name" type="text" placeholder="Hal. Juan" maxlength="24" />
+      </div>
+
+      <div class="field-row">
+        <div class="field-group">
+          <label for="room-code">Private Room Code</label>
+          <input id="room-code" type="text" placeholder="Hal. bahay2026" maxlength="32" />
+        </div>
+        <div class="field-group">
+          <label for="room-pass">Passcode</label>
+          <input id="room-pass" type="password" placeholder="Secret PIN" maxlength="32" />
+        </div>
+      </div>
+
+      <div class="field-group">
+        <label>Signal Mode (Puwedeng palitan habang nasa call)</label>
+        <div class="segmented-control" id="lobby-signal-mode">
+          <button type="button" data-mode="auto" class="seg-btn active">Auto HD</button>
+          <button type="button" data-mode="weak" class="seg-btn">Weak Signal (Sharp)</button>
+          <button type="button" data-mode="audio" class="seg-btn">Audio Only</button>
+        </div>
+      </div>
+
+      <button id="join-btn" class="primary-btn">Sumali / Simulan ang Tawag</button>
+      <div class="lobby-footer-actions">
+        <button id="open-lobby-filters-btn" class="ghost-btn">🎨 Subukan ang 18 Filters</button>
+        <button id="open-settings-btn" class="ghost-btn">⚙️ TURN / Signal Settings</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ACTIVE CALL SCREEN -->
+  <section id="call-screen" class="screen">
+    <div id="remote-grid" class="remote-grid count-0">
+      <div id="waiting-state" class="waiting-state">
+        <div class="pulse-ring"></div>
+        <h2 id="waiting-room-label">Naghihintay ng kausap...</h2>
+        <p>Ibigay ang parehong <strong>Room Code</strong> at <strong>Passcode</strong> sa kausap mo.</p>
+      </div>
+    </div>
+
+    <!-- Local Draggable PiP -->
+    <div id="local-pip" class="local-pip">
+      <video id="local-video" autoplay playsinline muted></video>
+      <div class="pip-badges">
+        <span id="pip-enhance-tag" class="mini-tag">✨</span>
+      </div>
+    </div>
+
+    <!-- Top Call HUD -->
+    <div class="call-top-bar">
+      <div class="call-info">
+        <span id="call-room-title" class="room-title">Room</span>
+        <span id="call-timer" class="call-timer">00:00</span>
+      </div>
+      <div class="signal-hud">
+        <span id="net-badge" class="net-badge good">● Connecting</span>
+        <button id="signal-cycle-btn" class="hud-chip">Auto HD</button>
+      </div>
+    </div>
+
+    <!-- Bottom Quick Toggles -->
+    <div class="quick-strip">
+      <button id="call-enhance-btn" class="quick-pill active">✨ Enhance ON</button>
+      <button id="call-nc-btn" class="quick-pill active">🎙️ Noise Cancel ON</button>
+      <button id="call-filter-btn" class="quick-pill">🎨 Filters</button>
+    </div>
+
+    <!-- Main Call Controls -->
+    <div class="call-controls">
+      <button id="mute-btn" class="ctrl-btn" title="Mute Mic">🎤</button>
+      <button id="cam-btn" class="ctrl-btn" title="Toggle Camera">📹</button>
+      <button id="flip-btn" class="ctrl-btn" title="Flip Camera">🔄</button>
+      <button id="speaker-btn" class="ctrl-btn active" title="Speaker">🔊</button>
+      <button id="end-btn" class="ctrl-btn danger" title="End Call">📞</button>
+    </div>
+  </section>
+
+  <!-- FILTER STUDIO BOTTOM SHEET -->
+  <div id="filter-sheet" class="bottom-sheet hidden">
+    <div class="sheet-backdrop" id="filter-backdrop"></div>
+    <div class="sheet-panel">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <div>
+          <h3>Filter Studio (18 Pro Shaders)</h3>
+          <p class="sheet-sub">Live GPU filter • Kita rin ng kausap mo</p>
+        </div>
+        <button id="close-filter-sheet" class="close-btn">✕</button>
+      </div>
+
+      <div class="enhance-banner">
+        <div>
+          <strong>✨ Auto-Enhance</strong>
+          <small>Shadow lift + Clarity sharpen + Skin balance</small>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="sheet-enhance-toggle" checked />
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <div class="intensity-row">
+        <span>Filter Strength</span>
+        <input type="range" id="filter-intensity" min="0" max="100" value="85" />
+        <span id="intensity-val">85%</span>
+      </div>
+
+      <div class="category-tabs" id="filter-categories">
+        <button class="cat-tab active" data-cat="all">All (19)</button>
+        <button class="cat-tab" data-cat="portrait">Portrait</button>
+        <button class="cat-tab" data-cat="cinematic">Cinematic</button>
+        <button class="cat-tab" data-cat="clarity">Low-Light</button>
+        <button class="cat-tab" data-cat="moody">Moody</button>
+      </div>
+
+      <div class="filter-grid" id="filter-grid"></div>
+    </div>
+  </div>
+
+  <!-- TURN / ADVANCED SETTINGS MODAL -->
+  <div id="settings-modal" class="bottom-sheet hidden">
+    <div class="sheet-backdrop" id="settings-backdrop"></div>
+    <div class="sheet-panel">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <div>
+          <h3>Advanced Signal & TURN Relay</h3>
+          <p class="sheet-sub">Optional: Gamitin kung mahigpit ang mobile data NAT</p>
+        </div>
+        <button id="close-settings-modal" class="close-btn">✕</button>
+      </div>
+
+      <div class="field-group">
+        <label for="turn-url">Custom TURN URL (Optional)</label>
+        <input id="turn-url" type="text" placeholder="turn:a.relay.metered.ca:443" />
+      </div>
+      <div class="field-row">
+        <div class="field-group">
+          <label for="turn-user">TURN Username</label>
+          <input id="turn-user" type="text" placeholder="Optional" />
+        </div>
+        <div class="field-group">
+          <label for="turn-pass">TURN Credential</label>
+          <input id="turn-pass" type="password" placeholder="Optional" />
+        </div>
+      </div>
+      <div class="field-group">
+        <label for="nc-strength">Noise Gate Sensitivity (Para sa Electric Fan / Ingay)</label>
+        <input type="range" id="nc-strength" min="1" max="100" value="55" />
+        <small id="nc-strength-label">Balanced (55%) — Malinis ang boses, tanggal ang fan noise</small>
+      </div>
+
+      <button id="save-settings-btn" class="primary-btn">I-save ang Settings</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="shaders.js"></script>
+  <script src="audio.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
