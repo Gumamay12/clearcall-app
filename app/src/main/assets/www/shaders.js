@@ -364,6 +364,17 @@ class VideoFilterEngine {
   setAutoEnhance(on) { this.autoEnhance = !!on; }
   setBypass(on) { this.bypass = !!on; }
 
+  resume() {
+    if (this.sourceVideo && this.sourceVideo.srcObject) {
+      this.sourceVideo.play().catch(() => {});
+    }
+    this.lastFrameTime = 0;
+    if (!this.running) {
+      this.running = true;
+      this._renderLoop(0);
+    }
+  }
+
   _renderLoop(now) {
     if (!this.running) return;
     this.rafId = requestAnimationFrame((t) => this._renderLoop(t));

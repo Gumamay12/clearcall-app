@@ -781,3 +781,202 @@ svg { width: 20px; height: 20px; display: block; }
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
 .toast.hidden { display: none; }
+
+/* === ClearCall v3.0 Enhancements === */
+.ver-tag {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.2);
+  color: var(--accent);
+  vertical-align: middle;
+}
+
+.input-row.triple-pass {
+  grid-template-columns: 1fr auto auto;
+  align-items: end;
+}
+
+.favorites-bar {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+.favorites-bar.hidden { display: none; }
+
+.fav-chip {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(16, 185, 129, 0.4);
+  background: rgba(16, 185, 129, 0.14);
+  color: #ecfdf5;
+  font-size: 12px;
+  font-weight: 600;
+}
+.fav-chip .fav-del {
+  opacity: 0.65;
+  font-size: 11px;
+  padding-left: 3px;
+}
+
+.ring-light {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 40;
+  box-shadow: inset 0 0 0 14px rgba(255, 247, 237, 0.92), inset 0 0 65px 18px rgba(255, 247, 237, 0.55);
+}
+.ring-light.hidden { display: none; }
+
+.glass-icon-btn.active {
+  background: rgba(255, 247, 237, 0.28);
+  border-color: rgba(255, 247, 237, 0.8);
+  color: #fff7ed;
+}
+
+.rescue-banner {
+  position: absolute;
+  top: 66px;
+  left: 14px;
+  right: 14px;
+  z-index: 22;
+  background: rgba(245, 158, 11, 0.22);
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  backdrop-filter: blur(10px);
+  color: #fef3c7;
+  font-size: 11.5px;
+  font-weight: 600;
+  text-align: center;
+  padding: 7px 12px;
+  border-radius: 12px;
+}
+.rescue-banner.hidden { display: none; }
+
+.dock-btn { position: relative; }
+.unread-dot {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent);
+}
+.unread-dot.hidden { display: none; }
+
+.chat-card { max-height: 68vh; }
+.quick-react-bar {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+}
+.react-chip {
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  padding: 6px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.chat-messages {
+  min-height: 140px;
+  max-height: 240px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 2px;
+}
+.chat-bubble {
+  max-width: 82%;
+  padding: 8px 12px;
+  border-radius: 14px;
+  font-size: 13px;
+  line-height: 1.35;
+  background: var(--surface);
+  align-self: flex-start;
+}
+.chat-bubble.me {
+  background: rgba(16, 185, 129, 0.24);
+  border: 1px solid rgba(16, 185, 129, 0.4);
+  align-self: flex-end;
+}
+.chat-bubble .sender {
+  display: block;
+  font-size: 10px;
+  color: var(--muted);
+  margin-bottom: 2px;
+  font-weight: 600;
+}
+.chat-input-row {
+  display: flex;
+  gap: 8px;
+}
+.chat-input-row input {
+  flex: 1;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+  color: #fff;
+  font-size: 13.5px;
+  outline: none;
+  user-select: text;
+}
+.chat-send-btn {
+  border: none;
+  background: var(--accent);
+  color: #03130d;
+  font-weight: 700;
+  padding: 0 16px;
+  border-radius: 12px;
+  font-size: 13px;
+}
+
+.reaction-layer {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 155px;
+  pointer-events: none;
+  z-index: 35;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.float-react {
+  background: rgba(15, 20, 32, 0.85);
+  border: 1px solid rgba(16, 185, 129, 0.5);
+  color: #fff;
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  animation: floatUp 2.2s ease-out forwards;
+}
+@keyframes floatUp {
+  0% { opacity: 0; transform: translateY(14px) scale(0.92); }
+  18% { opacity: 1; transform: translateY(0) scale(1); }
+  100% { opacity: 0; transform: translateY(-54px) scale(0.96); }
+}
+
+/* Android Picture-in-Picture Floating Window Mode: pure clean video */
+body.pip-mode .call-top,
+body.pip-mode .call-feature-strip,
+body.pip-mode .call-dock,
+body.pip-mode .local-pip,
+body.pip-mode .rescue-banner,
+body.pip-mode .toast,
+body.pip-mode .sheet-modal {
+  display: none !important;
+}

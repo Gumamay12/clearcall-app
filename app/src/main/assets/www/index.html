@@ -8,27 +8,34 @@
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 </head>
 <body>
+  <!-- LOW-LIGHT SCREEN RING LIGHT OVERLAY -->
+  <div id="ring-light-overlay" class="ring-light hidden"></div>
 
-  <!-- LOBBY SCREEN: FULL-BLEED CAMERA + FLOATING GLASS SHEET -->
+  <!-- FLOATING REACTION STREAM -->
+  <div id="reaction-layer" class="reaction-layer"></div>
+
+  <!-- LOBBY SCREEN -->
   <section id="lobby-screen" class="screen active">
     <video id="lobby-preview" class="full-bg-video" autoplay playsinline muted></video>
     <div class="bg-vignette"></div>
 
-    <!-- Top Minimal Header -->
     <header class="lobby-top">
       <div class="brand-lockup">
         <span class="brand-mark"></span>
         <div>
-          <div class="brand-name">ClearCall</div>
+          <div class="brand-name">ClearCall <span class="ver-tag">v3</span></div>
           <div class="brand-sub" id="lobby-active-filter">Original • Auto-Enhance ON</div>
         </div>
       </div>
       <div class="top-icon-group">
+        <button id="lobby-ring-btn" class="glass-icon-btn" aria-label="Ring Light">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+        </button>
         <button id="lobby-flip-btn" class="glass-icon-btn" aria-label="Switch Camera">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
         </button>
         <button id="open-lobby-filters-btn" class="glass-icon-btn" aria-label="Filters">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M4.93 4.93l2.12 2.12m9.9 9.9 2.12 2.12M2 12h3m14 0h3M4.93 19.07l2.12-2.12m9.9-9.9 2.12-2.12"/></svg>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l2.4 7.4H22l-6.2 4.5 2.4 7.4L12 16.8l-6.2 4.5 2.4-7.4L2 9.4h7.6z"/></svg>
         </button>
         <button id="open-settings-btn" class="glass-icon-btn" aria-label="Settings">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
@@ -36,18 +43,15 @@
       </div>
     </header>
 
-    <!-- Quick Studio Pills Above Card -->
     <div class="lobby-floating-pills">
-      <button id="lobby-enhance-btn" class="status-pill active">
-        <span class="dot"></span> Auto-Enhance
-      </button>
-      <button id="lobby-nc-btn" class="status-pill active">
-        <span class="dot"></span> Noise Cancel
-      </button>
+      <button id="lobby-enhance-btn" class="status-pill active"><span class="dot"></span> Auto-Enhance</button>
+      <button id="lobby-nc-btn" class="status-pill active"><span class="dot"></span> Noise Cancel</button>
     </div>
 
-    <!-- Bottom Glass Control Card -->
     <div class="lobby-sheet">
+      <!-- ONE-TAP SAVED FAVORITE ROOMS -->
+      <div id="favorites-bar" class="favorites-bar hidden"></div>
+
       <div class="mode-tabs" role="tablist">
         <button id="tab-create" class="mode-tab active" data-tab="create">Create Room</button>
         <button id="tab-join" class="mode-tab" data-tab="join">Join Room</button>
@@ -61,29 +65,28 @@
           </div>
           <div class="input-box">
             <label for="room-code">Room Name</label>
-            <input id="room-code" type="text" placeholder="e.g. family" maxlength="24" />
+            <input id="room-code" type="text" placeholder="e.g. jowa" maxlength="24" />
           </div>
         </div>
 
-        <div class="input-row single-with-btn">
+        <div class="input-row triple-pass">
           <div class="input-box">
             <label for="room-pass">Passcode</label>
             <input id="room-pass" type="text" placeholder="e.g. 4829" maxlength="20" />
           </div>
           <button id="gen-code-btn" class="subtle-action-btn" type="button">Random</button>
+          <button id="save-fav-btn" class="subtle-action-btn" type="button" title="Save Quick Shortcut">Save</button>
         </div>
       </div>
 
       <div class="signal-selector" id="lobby-signal-mode">
-        <button type="button" data-mode="auto" class="sig-opt active">Auto HD</button>
-        <button type="button" data-mode="weak" class="sig-opt">Low-Signal Sharp</button>
+        <button type="button" data-mode="auto" class="sig-opt active">Auto Guard</button>
+        <button type="button" data-mode="weak" class="sig-opt">Low-Signal</button>
         <button type="button" data-mode="audio" class="sig-opt">Audio Only</button>
       </div>
 
-      <div class="cta-row">
-        <button id="start-call-btn" class="primary-cta">Create Private Room</button>
-      </div>
-      <p id="mode-helper-text" class="helper-note">You host the room. Share the invite link or code so others join you directly.</p>
+      <button id="start-call-btn" class="primary-cta">Create Private Room</button>
+      <p id="mode-helper-text" class="helper-note">Auto Guard adjusts FPS &amp; bitrate automatically when signal drops.</p>
     </div>
   </section>
 
@@ -108,13 +111,18 @@
       </div>
     </div>
 
-    <!-- Local Self-View PiP -->
-    <div id="local-pip" class="local-pip">
-      <video id="local-video" autoplay playsinline muted></video>
-      <div id="pip-enhance-dot" class="pip-dot" title="Auto-Enhance Active"></div>
+    <!-- Voice-First Rescue Banner -->
+    <div id="rescue-banner" class="rescue-banner hidden">
+      Weak signal detected — Voice-First Rescue active (video paused to keep audio clear)
     </div>
 
-    <!-- Top Minimal Call Bar -->
+    <!-- Draggable & Tap-to-Swap Local PiP -->
+    <div id="local-pip" class="local-pip">
+      <video id="local-video" autoplay playsinline muted></video>
+      <div id="pip-enhance-dot" class="pip-dot"></div>
+    </div>
+
+    <!-- Top Call Bar -->
     <header class="call-top">
       <div class="call-meta">
         <div class="call-title-row">
@@ -124,25 +132,31 @@
         <div class="call-sub-row">
           <span id="call-timer">00:00</span>
           <span class="sep">•</span>
+          <span id="data-used-badge">0.0 MB</span>
+          <span class="sep">•</span>
           <span id="net-badge" class="net-status good">Ready</span>
         </div>
       </div>
       <div class="call-top-actions">
+        <button id="top-pip-btn" class="glass-icon-btn sm" aria-label="Floating Window">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><rect x="12" y="10" width="8" height="5" rx="1" fill="currentColor"/></svg>
+        </button>
         <button id="top-share-btn" class="glass-icon-btn sm" aria-label="Share Invite">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
         </button>
-        <button id="signal-cycle-btn" class="signal-pill-btn">Auto HD</button>
+        <button id="signal-cycle-btn" class="signal-pill-btn">Auto Guard</button>
       </div>
     </header>
 
-    <!-- Compact Quick Feature Strip -->
+    <!-- Quick Toggles -->
     <div class="call-feature-strip">
-      <button id="call-enhance-btn" class="mini-toggle active">Auto-Enhance</button>
+      <button id="call-enhance-btn" class="mini-toggle active">Enhance</button>
       <button id="call-nc-btn" class="mini-toggle active">Noise Cancel</button>
+      <button id="call-ring-btn" class="mini-toggle">Ring Light</button>
       <button id="speaker-btn" class="mini-toggle active">Speaker</button>
     </div>
 
-    <!-- Bottom Translucent Dock -->
+    <!-- Bottom Dock -->
     <nav class="call-dock">
       <button id="mute-btn" class="dock-btn" aria-label="Mute">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
@@ -154,13 +168,46 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
       </button>
       <button id="call-filter-btn" class="dock-btn" aria-label="Filters">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M4.93 4.93l2.12 2.12m9.9 9.9 2.12 2.12M2 12h3m14 0h3M4.93 19.07l2.12-2.12m9.9-9.9 2.12-2.12"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l2.4 7.4H22l-6.2 4.5 2.4 7.4L12 16.8l-6.2 4.5 2.4-7.4L2 9.4h7.6z"/></svg>
+      </button>
+      <button id="call-chat-btn" class="dock-btn" aria-label="Chat">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        <span id="chat-unread-dot" class="unread-dot hidden"></span>
       </button>
       <button id="end-btn" class="dock-btn end" aria-label="End Call">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/><line x1="23" y1="1" x2="1" y2="23"/></svg>
       </button>
     </nav>
   </section>
+
+  <!-- IN-CALL CHAT & QUICK REACTIONS SHEET -->
+  <div id="chat-sheet" class="sheet-modal hidden">
+    <div class="sheet-dim" id="chat-backdrop"></div>
+    <div class="sheet-card chat-card">
+      <div class="sheet-bar"></div>
+      <div class="sheet-top">
+        <div>
+          <h3>Live Call Chat</h3>
+          <p>Zero-lag text backup over WebRTC DataChannel</p>
+        </div>
+        <button id="close-chat-sheet" class="icon-close">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="quick-react-bar">
+        <button class="react-chip" data-react="Love">Love</button>
+        <button class="react-chip" data-react="Haha">Haha</button>
+        <button class="react-chip" data-react="OK">OK</button>
+        <button class="react-chip" data-react="Wait">Wait</button>
+        <button class="react-chip" data-react="Can't hear">Can't hear</button>
+      </div>
+      <div id="chat-messages" class="chat-messages"></div>
+      <div class="chat-input-row">
+        <input id="chat-input" type="text" placeholder="Type a message..." maxlength="200" />
+        <button id="chat-send-btn" class="chat-send-btn">Send</button>
+      </div>
+    </div>
+  </div>
 
   <!-- STUDIO FILTER SHEET -->
   <div id="filter-sheet" class="sheet-modal hidden">
@@ -217,7 +264,7 @@
       <div class="sheet-top">
         <div>
           <h3>Audio &amp; Network</h3>
-          <p>Noise cancellation sensitivity &amp; optional custom TURN relay</p>
+          <p>Noise cancellation &amp; TURN relay for Mobile Data ↔ Wi-Fi</p>
         </div>
         <button id="close-settings-modal" class="icon-close">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
@@ -230,12 +277,16 @@
           <strong id="nc-strength-val">55%</strong>
         </div>
         <input type="range" id="nc-strength" min="10" max="100" value="55" />
-        <small>Higher values block stronger fan/street noise between sentences.</small>
+        <small>Higher values block stronger electric fan &amp; street noise.</small>
       </div>
 
       <div class="input-box">
-        <label for="turn-url">Custom TURN Server URL (Optional)</label>
-        <input id="turn-url" type="text" placeholder="turn:a.relay.metered.ca:443" />
+        <label for="metered-api-url">Metered Free TURN API URL (Recommended for Mobile Data)</label>
+        <input id="metered-api-url" type="text" placeholder="https://yourapp.metered.live/api/v1/turn/credentials?apiKey=..." />
+      </div>
+      <div class="input-box">
+        <label for="turn-url">Or Manual TURN URL (Optional)</label>
+        <input id="turn-url" type="text" placeholder="turn:global.relay.metered.ca:443" />
       </div>
       <div class="input-row">
         <div class="input-box">

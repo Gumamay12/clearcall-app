@@ -2,15 +2,18 @@ package com.privatecall.clearcall
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.PictureInPictureParams
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.util.Rational
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
@@ -34,7 +37,9 @@ class MainActivity : AppCompatActivity() {
     private var pendingWebPermissionRequest: PermissionRequest? = null
     private var pendingDeepLinkRoom: String? = null
     private var pendingDeepLinkPass: String? = null
+    private var pendingDeepLinkMetered: String? = null
     private var pageLoaded = false
+    private var isInActiveCall = false
 
     private val requiredPermissions = arrayOf(
         Manifest.permission.CAMERA,
@@ -123,6 +128,52 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (isInActiveCall && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                val params = PictureInPictureParams.Builder()
+                    .setAspectRatio(Rational(9, 16))
+                    .build()
+                enterPictureInPictureMode(params)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (::webView.isInitialized && pageLoaded) {
+            webView.evaluateJavascript(
+                "window.onPipModeChanged && window.onPipModeChanged($isInPictureInPictureMode);",
+                null
+            )
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::webView.isInitialized) {
+            webView.onResume()
+            webView.resumeTimers()
+            if (pageLoaded) {
+                webView.evaluateJavascript("window.onAndroidAppResume && window.onAndroidAppResume();", null)
+            }
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && ::webView.isInitialized && pageLoaded) {
+            webView.onResume()
+            webView.resumeTimers()
+            webView.evaluateJavascript("window.onAndroidAppResume && window.onAndroidAppResume();", null)
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -135,21 +186,23 @@ class MainActivity : AppCompatActivity() {
         if (data != null && data.scheme == "clearcall" && data.host == "join") {
             pendingDeepLinkRoom = data.getQueryParameter("room")
             pendingDeepLinkPass = data.getQueryParameter("pass")
+            pendingDeepLinkMetered = data.getQueryParameter("m")
         }
     }
 
     private fun deliverPendingDeepLink() {
         if (!pageLoaded) return
         val r = pendingDeepLinkRoom
-        val p = pendingDeepLinkPass
         if (!r.isNullOrBlank()) {
             val payload = JSONObject().apply {
                 put("room", r)
-                put("pass", p ?: "")
+                put("pass", pendingDeepLinkPass ?: "")
+                put("m", pendingDeepLinkMetered ?: "")
             }.toString()
             webView.evaluateJavascript("window.onClearCallDeepLink && window.onClearCallDeepLink($payload);", null)
             pendingDeepLinkRoom = null
             pendingDeepLinkPass = null
+            pendingDeepLinkMetered = null
         }
     }
 
@@ -163,18 +216,40 @@ class MainActivity : AppCompatActivity() {
         webView.loadUrl("https://appassets.androidplatform.net/assets/www/index.html")
     }
 
+    private fun startCallService() {
+        try {
+            val svc = Intent(this, CallForegroundService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(svc)
+            } else {
+                startService(svc)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun stopCallService() {
+        try {
+            stopService(Intent(this, CallForegroundService::class.java))
+        } catch (_: Exception) {
+        }
+    }
+
     inner class AndroidBridge {
         @JavascriptInterface
         fun setCallAudioMode(inCall: Boolean, speakerOn: Boolean) {
             runOnUiThread {
+                isInActiveCall = inCall
                 if (inCall) {
                     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
                     setSpeakerphone(speakerOn)
+                    startCallService()
                 } else {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     setSpeakerphone(false)
                     audioManager.mode = AudioManager.MODE_NORMAL
+                    stopCallService()
                 }
             }
         }
@@ -182,6 +257,21 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun setSpeaker(enabled: Boolean) {
             runOnUiThread { setSpeakerphone(enabled) }
+        }
+
+        @JavascriptInterface
+        fun enterPip() {
+            runOnUiThread {
+                if (isInActiveCall && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    try {
+                        val params = PictureInPictureParams.Builder()
+                            .setAspectRatio(Rational(9, 16))
+                            .build()
+                        enterPictureInPictureMode(params)
+                    } catch (_: Exception) {
+                    }
+                }
+            }
         }
 
         @JavascriptInterface
@@ -223,6 +313,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        stopCallService()
         setSpeakerphone(false)
         audioManager.mode = AudioManager.MODE_NORMAL
         webView.destroy()

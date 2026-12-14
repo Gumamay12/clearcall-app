@@ -1,8 +1,11 @@
-// ClearCall v2.0 Call Engine
-// Clean Host/Guest Room Architecture (Never creates separate rooms!) + Deep Link Invite + Auto-Retry
+// ClearCall v3.0 Complete Engine
+// 1. Auto-Adaptive Signal Guard | 2. Voice-First Auto-Rescue | 3. Hardware H.264/VP9 Priority
+// 4. Wi-Fi <-> Data Auto-Reconnect | 5. Android PiP Floating Mode | 6. Screen Ring-Light
+// 7. Live Call Chat & Reactions | 8. Draggable PiP & Tap-to-Swap | 9. Saved Quick-Call Rooms
+// 10. Synthesized Sound Cues & Live Data Used (MB) Counter
 
 const state = {
-  mode: "create", // "create" (Host) | "join" (Guest)
+  mode: "create",
   displayName: localStorage.getItem("cc_name") || "",
   roomCode: localStorage.getItem("cc_room") || "",
   passcode: localStorage.getItem("cc_pass") || "",
@@ -13,6 +16,9 @@ const state = {
   speakerOn: true,
   autoEnhance: true,
   noiseCancel: true,
+  ringLight: false,
+  swappedView: false,
+  rescueActive: false,
   filterId: 0,
   filterIntensity: 0.75,
   inCall: false,
@@ -26,11 +32,17 @@ const audioEngine = new ProAudioEngine();
 let rawMediaStream = null;
 let outboundStream = null;
 let peer = null;
-const activeCalls = new Map(); // peerId -> { call, tileEl, videoEl, name }
+const activeCalls = new Map(); // peerId -> { call, tileEl, videoEl, nameTag, connected, lastBytes, lastPacketsLost, lastPacketsTotal }
+const dataConns = new Map();   // peerId -> DataConnection
 const hostGuests = new Map();  // peerId -> { conn, name }
+
 let timerInterval = null;
 let statsInterval = null;
 let guestRetryTimer = null;
+let isRecoveringCamera = false;
+let poorSignalStreak = 0;
+let totalSessionBytes = 0;
+let chimeCtx = null;
 
 const $ = (id) => document.getElementById(id);
 
@@ -40,6 +52,42 @@ function showToast(msg) {
   el.classList.remove("hidden");
   clearTimeout(showToast._t);
   showToast._t = setTimeout(() => el.classList.add("hidden"), 2600);
+}
+
+// #10: Clean WebAudio Sound Cues (Zero external audio assets)
+function playTone(type) {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!chimeCtx) chimeCtx = new AudioCtx();
+    if (chimeCtx.state === "suspended") chimeCtx.resume().catch(() => {});
+    const now = chimeCtx.currentTime;
+    const osc = chimeCtx.createOscillator();
+    const gain = chimeCtx.createGain();
+    osc.connect(gain);
+    gain.connect(chimeCtx.destination);
+
+    if (type === "join") {
+      osc.frequency.setValueAtTime(523.25, now);
+      osc.frequency.exponentialRampToValueAtTime(783.99, now + 0.14);
+      gain.gain.setValueAtTime(0.08, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+      osc.start(now);
+      osc.stop(now + 0.29);
+    } else if (type === "leave") {
+      osc.frequency.setValueAtTime(440, now);
+      osc.frequency.exponentialRampToValueAtTime(293.66, now + 0.16);
+      gain.gain.setValueAtTime(0.07, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+      osc.start(now);
+      osc.stop(now + 0.27);
+    } else if (type === "msg") {
+      osc.frequency.setValueAtTime(660, now);
+      gain.gain.setValueAtTime(0.05, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+      osc.start(now);
+      osc.stop(now + 0.13);
+    }
+  } catch (_) {}
 }
 
 function normalizeRoom(str) {
@@ -58,30 +106,73 @@ async function computeHostPeerId(room, pass) {
   return `cc2-host-${hex}`;
 }
 
-function getIceServers() {
+async function resolveIceServers() {
   const servers = [
     { urls: "stun:stun.l.google.com:19302" },
     { urls: "stun:stun1.l.google.com:19302" },
     { urls: "stun:stun2.l.google.com:19302" },
     { urls: "stun:stun.cloudflare.com:3478" }
   ];
-  const turnUrl = localStorage.getItem("cc_turn_url") || "";
-  const turnUser = localStorage.getItem("cc_turn_user") || "";
-  const turnPass = localStorage.getItem("cc_turn_pass") || "";
-  if (turnUrl.trim()) {
-    servers.push({
-      urls: turnUrl.trim(),
-      username: turnUser.trim(),
-      credential: turnPass.trim()
-    });
+
+  const meteredUrl = (localStorage.getItem("cc_metered_url") || "").trim();
+  if (meteredUrl) {
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 5000);
+      const res = await fetch(meteredUrl, { signal: controller.signal });
+      clearTimeout(timeout);
+      if (res.ok) {
+        const meteredServers = await res.json();
+        if (Array.isArray(meteredServers) && meteredServers.length > 0) {
+          return [...meteredServers, ...servers];
+        }
+      }
+    } catch (e) {
+      console.warn("Metered TURN fetch failed:", e);
+    }
+  }
+
+  const turnUrl = (localStorage.getItem("cc_turn_url") || "").trim();
+  const turnUser = (localStorage.getItem("cc_turn_user") || "").trim();
+  const turnPass = (localStorage.getItem("cc_turn_pass") || "").trim();
+  if (turnUrl) {
+    servers.push({ urls: turnUrl, username: turnUser, credential: turnPass });
   }
   return servers;
+}
+
+function hasTurnConfigured() {
+  return !!(
+    (localStorage.getItem("cc_metered_url") || "").trim() ||
+    (localStorage.getItem("cc_turn_url") || "").trim()
+  );
+}
+
+// #3: Prioritize Hardware-Accelerated H.264 / VP9 Codecs on Android
+function preferHardwareVideoCodecs(pc) {
+  try {
+    if (!pc || !RTCRtpSender.getCapabilities) return;
+    const caps = RTCRtpSender.getCapabilities("video");
+    if (!caps || !caps.codecs) return;
+    const preferred = [
+      ...caps.codecs.filter((c) => /h264/i.test(c.mimeType)),
+      ...caps.codecs.filter((c) => /vp9/i.test(c.mimeType)),
+      ...caps.codecs.filter((c) => !/h264|vp9/i.test(c.mimeType))
+    ];
+    pc.getTransceivers().forEach((t) => {
+      if (t.sender && t.sender.track && t.sender.track.kind === "video" && t.setCodecPreferences) {
+        t.setCodecPreferences(preferred);
+      }
+    });
+  } catch (_) {}
 }
 
 function buildInviteMessage() {
   const r = encodeURIComponent(state.roomCode);
   const p = encodeURIComponent(state.passcode);
-  const deepLink = `clearcall://join?room=${r}&pass=${p}`;
+  const m = (localStorage.getItem("cc_metered_url") || "").trim();
+  let deepLink = `clearcall://join?room=${r}&pass=${p}`;
+  if (m) deepLink += `&m=${encodeURIComponent(m)}`;
   return [
     `Join my ClearCall Private Video Call!`,
     `Room Name: ${state.roomCode}`,
@@ -100,8 +191,6 @@ function shareRoomInvite() {
     navigator.share({ title: "ClearCall Invite", text }).catch(() => {});
   } else if (navigator.clipboard) {
     navigator.clipboard.writeText(text).then(() => showToast("Invite link & code copied!"));
-  } else {
-    showToast(`Room: ${state.roomCode} | Pass: ${state.passcode}`);
   }
 }
 
@@ -137,11 +226,12 @@ async function initCameraAndAudio() {
     ...processedAudio.getAudioTracks()
   ]);
 
-  outboundStream.getAudioTracks().forEach((t) => (t.enabled = !state.micMuted));
-  outboundStream.getVideoTracks().forEach((t) => (t.enabled = !state.camOff && state.signalMode !== "audio"));
+  syncOutboundTracks();
 
   $("lobby-preview").srcObject = processedVideo;
   $("local-video").srcObject = processedVideo;
+  $("lobby-preview").play().catch(() => {});
+  $("local-video").play().catch(() => {});
 
   const mirror = state.facingMode === "user" ? "scaleX(-1)" : "scaleX(1)";
   $("lobby-preview").style.transform = mirror;
@@ -160,45 +250,104 @@ async function initCameraAndAudio() {
   }
 }
 
+function syncOutboundTracks() {
+  if (!outboundStream) return;
+  outboundStream.getAudioTracks().forEach((t) => (t.enabled = !state.micMuted));
+  const videoAllowed = !state.camOff && state.signalMode !== "audio" && !state.rescueActive;
+  outboundStream.getVideoTracks().forEach((t) => (t.enabled = videoAllowed));
+}
+
+// Android Background / PiP Recovery
+async function recoverCameraAfterResume() {
+  if (isRecoveringCamera) return;
+  isRecoveringCamera = true;
+  try {
+    for (const entry of activeCalls.values()) {
+      if (entry.videoEl) entry.videoEl.play().catch(() => {});
+    }
+    const vTrack = rawMediaStream ? rawMediaStream.getVideoTracks()[0] : null;
+    const isDead = !vTrack || vTrack.readyState === "ended" || vTrack.muted;
+    if (isDead) {
+      await initCameraAndAudio();
+    } else {
+      filterEngine.resume();
+      $("lobby-preview").play().catch(() => {});
+      $("local-video").play().catch(() => {});
+    }
+  } catch (_) {
+    setTimeout(() => initCameraAndAudio().catch(() => {}), 600);
+  } finally {
+    setTimeout(() => { isRecoveringCamera = false; }, 500);
+  }
+}
+
+window.onAndroidAppResume = () => recoverCameraAfterResume();
+window.onPipModeChanged = (isPip) => {
+  document.body.classList.toggle("pip-mode", !!isPip);
+  if (!isPip) recoverCameraAfterResume();
+};
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) recoverCameraAfterResume();
+});
+
+// #4: Seamless Wi-Fi <-> Mobile Data Reconnect
+window.addEventListener("online", () => {
+  if (!state.inCall) return;
+  showToast("Network switched — reconnecting...");
+  if (peer && peer.disconnected && !peer.destroyed) {
+    try { peer.reconnect(); } catch (_) {}
+  }
+  if (state.mode === "join") {
+    dialHostWithRetry();
+  }
+});
+
 async function applySignalMode(mode) {
   state.signalMode = mode;
+  state.rescueActive = false;
+  $("rescue-banner").classList.add("hidden");
+
   document.querySelectorAll("#lobby-signal-mode .sig-opt").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.mode === mode);
   });
 
-  const labelMap = { auto: "Auto HD", weak: "Low-Signal", audio: "Audio Only" };
+  const labelMap = { auto: "Auto Guard", weak: "Low-Signal", audio: "Audio Only" };
   $("signal-cycle-btn").textContent = labelMap[mode];
 
   filterEngine.setTargetFps(mode === "weak" ? 14 : 24);
+  syncOutboundTracks();
 
-  if (outboundStream) {
-    const enableVideo = !state.camOff && mode !== "audio";
-    outboundStream.getVideoTracks().forEach((t) => (t.enabled = enableVideo));
-  }
-
+  const tier = mode === "weak" ? "weak" : mode === "audio" ? "audio" : "strong";
   for (const entry of activeCalls.values()) {
-    await tunePeerConnection(entry.call.peerConnection);
+    await applyBitrateTier(entry.call.peerConnection, tier);
   }
 }
 
-async function tunePeerConnection(pc) {
+async function applyBitrateTier(pc, tier) {
   if (!pc) return;
   const vSender = pc.getSenders().find((s) => s.track && s.track.kind === "video");
   if (vSender) {
     try {
       const params = vSender.getParameters();
       if (!params.encodings || params.encodings.length === 0) params.encodings = [{}];
-      if (state.signalMode === "weak") {
+      if (tier === "ultra-weak") {
         params.degradationPreference = "maintain-resolution";
-        params.encodings[0].maxBitrate = 360_000;
+        params.encodings[0].maxBitrate = 220_000;
+        params.encodings[0].maxFramerate = 10;
+        filterEngine.setTargetFps(10);
+      } else if (tier === "weak") {
+        params.degradationPreference = "maintain-resolution";
+        params.encodings[0].maxBitrate = 380_000;
         params.encodings[0].maxFramerate = 15;
-      } else if (state.signalMode === "audio") {
+        filterEngine.setTargetFps(15);
+      } else if (tier === "audio") {
         params.encodings[0].maxBitrate = 50_000;
         params.encodings[0].maxFramerate = 5;
       } else {
         params.degradationPreference = "balanced";
-        params.encodings[0].maxBitrate = 1_500_000;
+        params.encodings[0].maxBitrate = 1_450_000;
         params.encodings[0].maxFramerate = 24;
+        filterEngine.setTargetFps(24);
       }
       await vSender.setParameters(params);
     } catch (_) {}
@@ -209,14 +358,14 @@ async function tunePeerConnection(pc) {
     try {
       const aParams = aSender.getParameters();
       if (!aParams.encodings || aParams.encodings.length === 0) aParams.encodings = [{}];
-      aParams.encodings[0].maxBitrate = state.signalMode === "weak" ? 28_000 : 48_000;
+      aParams.encodings[0].maxBitrate = tier === "strong" ? 48_000 : 26_000;
       await aSender.setParameters(aParams);
     } catch (_) {}
   }
 }
 
 // ============================================================
-// HOST / GUEST ROOM CONNECTION (NO MORE SEPARATE ROOMS!)
+// HOST / GUEST ROOM ENGINE
 // ============================================================
 async function startSession() {
   const name = ($("display-name").value || "Caller").trim();
@@ -242,14 +391,13 @@ async function startSession() {
 
   try {
     if (!outboundStream) await initCameraAndAudio();
-
+    const iceServers = await resolveIceServers();
     if (state.mode === "create") {
-      await startAsHost();
+      await startAsHost(iceServers);
     } else {
-      await startAsGuest();
+      await startAsGuest(iceServers);
     }
   } catch (err) {
-    console.error(err);
     showToast(err.message || "Connection error. Check signal.");
     resetLobbyButton();
   }
@@ -260,15 +408,58 @@ function resetLobbyButton() {
   $("start-call-btn").textContent = state.mode === "create" ? "Create Private Room" : "Join Private Room";
 }
 
-function startAsHost() {
+function wireDataChannel(conn) {
+  dataConns.set(conn.peer, conn);
+  conn.on("data", (msg) => {
+    if (!msg) return;
+    if (msg.type === "hello") {
+      const existingPeers = Array.from(hostGuests.keys());
+      hostGuests.set(conn.peer, { conn, name: msg.name || "Guest" });
+      conn.send({ type: "peers", peers: existingPeers, hostName: state.displayName });
+    } else if (msg.type === "peers") {
+      const hostEntry = activeCalls.get(state.hostPeerId);
+      if (hostEntry && msg.hostName) hostEntry.nameTag.textContent = msg.hostName;
+      (msg.peers || []).forEach((otherId) => {
+        if (otherId !== peer.id && !activeCalls.has(otherId)) {
+          const gCall = peer.call(otherId, outboundStream, { metadata: { name: state.displayName } });
+          if (gCall) attachMediaCall(gCall, otherId, "Participant");
+        }
+      });
+    } else if (msg.type === "chat") {
+      appendChatMessage(msg.sender || "Caller", msg.text, false);
+      playTone("msg");
+      if ($("chat-sheet").classList.contains("hidden")) {
+        $("chat-unread-dot").classList.remove("hidden");
+        showToast(`${msg.sender}: ${msg.text}`);
+      }
+    } else if (msg.type === "react") {
+      spawnFloatingReaction(`${msg.sender}: ${msg.label}`);
+      playTone("msg");
+    }
+  });
+  conn.on("close", () => {
+    dataConns.delete(conn.peer);
+    hostGuests.delete(conn.peer);
+  });
+}
+
+function broadcastData(payload) {
+  for (const conn of dataConns.values()) {
+    if (conn.open) {
+      try { conn.send(payload); } catch (_) {}
+    }
+  }
+}
+
+function startAsHost(iceServers) {
   return new Promise((resolve, reject) => {
     const p = new Peer(state.hostPeerId, {
       debug: 1,
-      config: { iceServers: getIceServers() }
+      pingInterval: 5000,
+      config: { iceServers, iceCandidatePoolSize: 4 }
     });
 
     let opened = false;
-
     p.on("open", () => {
       opened = true;
       peer = p;
@@ -276,19 +467,8 @@ function startAsHost() {
       resolve();
     });
 
-    // Data channel for group peer discovery & presence
-    p.on("connection", (conn) => {
-      conn.on("data", (msg) => {
-        if (msg && msg.type === "hello") {
-          const existingPeers = Array.from(hostGuests.keys());
-          hostGuests.set(conn.peer, { conn, name: msg.name || "Guest" });
-          conn.send({ type: "peers", peers: existingPeers, hostName: state.displayName });
-        }
-      });
-      conn.on("close", () => hostGuests.delete(conn.peer));
-    });
+    p.on("connection", (conn) => wireDataChannel(conn));
 
-    // Incoming media calls from guests
     p.on("call", (incomingCall) => {
       incomingCall.answer(outboundStream);
       const callerName = incomingCall.metadata?.name || "Guest";
@@ -297,29 +477,28 @@ function startAsHost() {
 
     p.on("error", (err) => {
       if (!opened && err.type === "unavailable-id") {
-        // Room already exists! Automatically switch to Guest and join that exact room!
         p.destroy();
         state.mode = "join";
-        showToast("Room exists — joining Host automatically...");
-        startAsGuest().then(resolve).catch(reject);
+        showToast("Room active — joining Host automatically...");
+        startAsGuest(iceServers).then(resolve).catch(reject);
       } else if (!opened) {
         p.destroy();
-        reject(new Error("Hindi makakonekta sa signaling server."));
+        reject(new Error("Hindi makakonekta sa server. Check signal."));
       }
     });
   });
 }
 
-function startAsGuest() {
+function startAsGuest(iceServers) {
   return new Promise((resolve, reject) => {
     const guestId = `cc2-g-${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`;
     const p = new Peer(guestId, {
       debug: 1,
-      config: { iceServers: getIceServers() }
+      pingInterval: 5000,
+      config: { iceServers, iceCandidatePoolSize: 4 }
     });
 
     let opened = false;
-
     p.on("open", () => {
       opened = true;
       peer = p;
@@ -328,7 +507,8 @@ function startAsGuest() {
       resolve();
     });
 
-    // Accept calls from other guests joining later in a group call
+    p.on("connection", (conn) => wireDataChannel(conn));
+
     p.on("call", (incomingCall) => {
       incomingCall.answer(outboundStream);
       const callerName = incomingCall.metadata?.name || "Caller";
@@ -341,7 +521,7 @@ function startAsGuest() {
         reject(new Error("Signaling error. Subukan ulit."));
       } else if (err.type === "peer-unavailable") {
         $("waiting-title").textContent = "Waiting for Host...";
-        $("waiting-desc").textContent = "Room not open yet. Auto-retrying every 3 seconds...";
+        $("waiting-desc").textContent = `Hindi pa bukas ang "${state.roomCode}". Auto-retrying...`;
       }
     });
   });
@@ -349,52 +529,39 @@ function startAsGuest() {
 
 function dialHostWithRetry() {
   clearInterval(guestRetryTimer);
+  let attempts = 0;
 
   const tryDial = () => {
     if (!state.inCall || !peer || peer.destroyed) return;
-    if (activeCalls.has(state.hostPeerId)) {
+    const existingHost = activeCalls.get(state.hostPeerId);
+    if (existingHost && existingHost.connected) {
       clearInterval(guestRetryTimer);
       return;
     }
-
-    $("waiting-title").textContent = "Connecting to Host...";
-    $("waiting-desc").textContent = `Joining "${state.roomCode}"...`;
-
-    // 1. Open control connection to Host for group peer discovery
-    const conn = peer.connect(state.hostPeerId, { reliable: true });
-    conn.on("open", () => {
-      conn.send({ type: "hello", name: state.displayName });
-    });
-    conn.on("data", (msg) => {
-      if (msg && msg.type === "peers") {
-        // Update Host tile label if already created
-        const hostEntry = activeCalls.get(state.hostPeerId);
-        if (hostEntry && msg.hostName) {
-          hostEntry.nameTag.textContent = msg.hostName;
-        }
-        // Call other guests already in the room (for 3-4 person calls)
-        (msg.peers || []).forEach((otherId) => {
-          if (otherId !== peer.id && !activeCalls.has(otherId)) {
-            const gCall = peer.call(otherId, outboundStream, {
-              metadata: { name: state.displayName }
-            });
-            if (gCall) attachMediaCall(gCall, otherId, "Participant");
-          }
-        });
-      }
-    });
-
-    // 2. Place media call directly to Host
-    const call = peer.call(state.hostPeerId, outboundStream, {
-      metadata: { name: state.displayName }
-    });
-    if (call) {
-      attachMediaCall(call, state.hostPeerId, "Host");
+    if (existingHost && !existingHost.connected) {
+      try { existingHost.call.close(); } catch (_) {}
+      removeRemoteTile(state.hostPeerId);
     }
+
+    attempts++;
+    $("waiting-title").textContent = attempts === 1 ? "Connecting to Host..." : `Reconnecting (${attempts})...`;
+    if (attempts >= 3 && !hasTurnConfigured()) {
+      $("waiting-desc").textContent =
+        "Blocked by Mobile Data NAT. Maglagay ng libreng Metered TURN API sa Settings para gumana ang Data <-> Wi-Fi.";
+    } else {
+      $("waiting-desc").textContent = `Connecting to room "${state.roomCode}"...`;
+    }
+
+    const conn = peer.connect(state.hostPeerId, { reliable: true });
+    wireDataChannel(conn);
+    conn.on("open", () => conn.send({ type: "hello", name: state.displayName }));
+
+    const call = peer.call(state.hostPeerId, outboundStream, { metadata: { name: state.displayName } });
+    if (call) attachMediaCall(call, state.hostPeerId, "Host");
   };
 
   tryDial();
-  guestRetryTimer = setInterval(tryDial, 3500);
+  guestRetryTimer = setInterval(tryDial, 5000);
 }
 
 function attachMediaCall(call, remotePeerId, label) {
@@ -417,20 +584,50 @@ function attachMediaCall(call, remotePeerId, label) {
   tile.appendChild(video);
   tile.appendChild(nameTag);
 
-  const entry = { call, tileEl: tile, videoEl: video, nameTag, connected: false };
+  const entry = {
+    call, tileEl: tile, videoEl: video, nameTag, connected: false,
+    lastBytes: 0, lastLost: 0, lastTotal: 0
+  };
   activeCalls.set(remotePeerId, entry);
+
+  const pc = call.peerConnection;
+  if (pc) {
+    preferHardwareVideoCodecs(pc);
+    pc.addEventListener("iceconnectionstatechange", () => {
+      const st = pc.iceConnectionState;
+      if (st === "checking") {
+        $("net-badge").textContent = "Linking...";
+      } else if (st === "disconnected") {
+        $("net-badge").textContent = "Reconnecting";
+        $("net-badge").className = "net-status fair";
+      } else if (st === "failed") {
+        $("net-badge").textContent = "NAT Blocked";
+        $("net-badge").className = "net-status poor";
+        if (state.mode === "join" && state.inCall) {
+          removeRemoteTile(remotePeerId);
+          dialHostWithRetry();
+        }
+      }
+    });
+  }
 
   call.on("stream", (remoteStream) => {
     entry.connected = true;
     clearInterval(guestRetryTimer);
     video.srcObject = remoteStream;
+    video.play().catch(() => {});
     if (!tile.parentElement) $("remote-grid").appendChild(tile);
     updateRemoteGridLayout();
-    tunePeerConnection(call.peerConnection);
+    const tier = state.signalMode === "weak" ? "weak" : state.signalMode === "audio" ? "audio" : "strong";
+    applyBitrateTier(call.peerConnection, tier);
+    playTone("join");
     showToast(`${nameTag.textContent} connected`);
   });
 
-  call.on("close", () => removeRemoteTile(remotePeerId));
+  call.on("close", () => {
+    if (entry.connected) playTone("leave");
+    removeRemoteTile(remotePeerId);
+  });
   call.on("error", () => removeRemoteTile(remotePeerId));
 }
 
@@ -452,6 +649,8 @@ function updateRemoteGridLayout() {
 function enterCallScreen(role) {
   state.inCall = true;
   state.callStartTime = Date.now();
+  totalSessionBytes = 0;
+  poorSignalStreak = 0;
 
   $("lobby-screen").classList.remove("active");
   $("call-screen").classList.add("active");
@@ -459,10 +658,13 @@ function enterCallScreen(role) {
   $("call-role-pill").textContent = role;
   $("wait-room-val").textContent = state.roomCode;
   $("wait-pass-val").textContent = state.passcode;
+  $("data-used-badge").textContent = "0.0 MB";
 
   if (role === "HOST") {
     $("waiting-title").textContent = "Room Ready";
-    $("waiting-desc").textContent = "Share the invite link or code so your caller can join.";
+    $("waiting-desc").textContent = hasTurnConfigured()
+      ? "TURN Relay Active • Ready for Mobile Data & Wi-Fi calls."
+      : "Share the invite link or code. (Tip: Add free Metered TURN in Settings for Mobile Data.)";
     $("wait-share-btn").style.display = "inline-flex";
   } else {
     $("waiting-title").textContent = "Connecting to Host...";
@@ -483,44 +685,102 @@ function enterCallScreen(role) {
   }, 1000);
 
   clearInterval(statsInterval);
-  statsInterval = setInterval(updateNetworkStats, 2500);
+  statsInterval = setInterval(monitorSignalAndAdapt, 2500);
 }
 
-async function updateNetworkStats() {
+// #1 Auto-Adaptive Signal Guard + #2 Voice-First Auto-Rescue + #10 Live Data MB Counter
+async function monitorSignalAndAdapt() {
   const badge = $("net-badge");
-  const connected = Array.from(activeCalls.values()).find((e) => e.connected);
-  if (!connected) {
-    badge.textContent = "Waiting";
-    badge.className = "net-status good";
-    return;
+  const connected = Array.from(activeCalls.values()).filter((e) => e.connected);
+  if (connected.length === 0) return;
+
+  let worstRtt = 0;
+  let worstLossPct = 0;
+  let deltaBytesAll = 0;
+
+  for (const entry of connected) {
+    const pc = entry.call?.peerConnection;
+    if (!pc) continue;
+    try {
+      const stats = await pc.getStats();
+      let currentBytes = 0;
+      let lost = 0;
+      let total = 0;
+
+      stats.forEach((r) => {
+        if (r.type === "candidate-pair" && r.state === "succeeded" && r.currentRoundTripTime != null) {
+          worstRtt = Math.max(worstRtt, Math.round(r.currentRoundTripTime * 1000));
+        }
+        if ((r.type === "outbound-rtp" || r.type === "inbound-rtp") && (r.bytesSent || r.bytesReceived)) {
+          currentBytes += (r.bytesSent || 0) + (r.bytesReceived || 0);
+        }
+        if (r.type === "inbound-rtp" && r.packetsLost != null && r.packetsReceived != null) {
+          lost += r.packetsLost;
+          total += r.packetsLost + r.packetsReceived;
+        }
+      });
+
+      if (entry.lastBytes > 0 && currentBytes >= entry.lastBytes) {
+        deltaBytesAll += currentBytes - entry.lastBytes;
+      }
+      entry.lastBytes = currentBytes;
+
+      const dLost = Math.max(0, lost - entry.lastLost);
+      const dTotal = Math.max(0, total - entry.lastTotal);
+      entry.lastLost = lost;
+      entry.lastTotal = total;
+      if (dTotal > 0) {
+        worstLossPct = Math.max(worstLossPct, (dLost / dTotal) * 100);
+      }
+    } catch (_) {}
   }
 
-  const pc = connected.call?.peerConnection;
-  if (!pc) return;
-  try {
-    const stats = await pc.getStats();
-    let rttMs = null;
-    stats.forEach((report) => {
-      if (report.type === "candidate-pair" && report.state === "succeeded" && report.currentRoundTripTime != null) {
-        rttMs = Math.round(report.currentRoundTripTime * 1000);
+  totalSessionBytes += deltaBytesAll;
+  $("data-used-badge").textContent = `${(totalSessionBytes / (1024 * 1024)).toFixed(1)} MB`;
+
+  // Update visual signal badge
+  if (worstRtt < 150 && worstLossPct < 3) {
+    badge.textContent = `Strong (${worstRtt}ms)`;
+    badge.className = "net-status good";
+  } else if (worstRtt < 300 && worstLossPct < 8) {
+    badge.textContent = `Fair (${worstRtt}ms)`;
+    badge.className = "net-status fair";
+  } else {
+    badge.textContent = `Weak (${worstRtt}ms)`;
+    badge.className = "net-status poor";
+  }
+
+  // Auto-Adaptive Signal Guard & Voice-First Rescue (only when in Auto Guard mode)
+  if (state.signalMode === "auto") {
+    if (worstRtt > 620 || worstLossPct > 15) {
+      poorSignalStreak++;
+      if (poorSignalStreak >= 2 && !state.rescueActive) {
+        state.rescueActive = true;
+        syncOutboundTracks();
+        $("rescue-banner").classList.remove("hidden");
       }
-    });
-    if (rttMs === null) return;
-    if (rttMs < 130) {
-      badge.textContent = `Strong (${rttMs}ms)`;
-      badge.className = "net-status good";
-    } else if (rttMs < 280) {
-      badge.textContent = `Fair (${rttMs}ms)`;
-      badge.className = "net-status fair";
     } else {
-      badge.textContent = `Weak (${rttMs}ms)`;
-      badge.className = "net-status poor";
+      poorSignalStreak = 0;
+      if (state.rescueActive && worstRtt < 380 && worstLossPct < 8) {
+        state.rescueActive = false;
+        syncOutboundTracks();
+        $("rescue-banner").classList.add("hidden");
+        showToast("Signal recovered — video restored");
+      }
+      const targetTier =
+        worstRtt > 300 || worstLossPct > 6 ? "ultra-weak" :
+        worstRtt > 160 || worstLossPct > 2.5 ? "weak" : "strong";
+      for (const entry of connected) {
+        applyBitrateTier(entry.call.peerConnection, targetTier);
+      }
     }
-  } catch (_) {}
+  }
 }
 
 function endCall() {
   state.inCall = false;
+  state.rescueActive = false;
+  $("rescue-banner").classList.add("hidden");
   clearInterval(timerInterval);
   clearInterval(statsInterval);
   clearInterval(guestRetryTimer);
@@ -529,6 +789,10 @@ function endCall() {
     try { entry.call.close(); } catch (_) {}
     removeRemoteTile(id);
   }
+  for (const conn of dataConns.values()) {
+    try { conn.close(); } catch (_) {}
+  }
+  dataConns.clear();
   hostGuests.clear();
 
   if (peer) {
@@ -546,7 +810,112 @@ function endCall() {
 }
 
 // ============================================================
-// UI SYNC & INTERACTIONS
+// #7 CHAT & REACTIONS | #8 DRAGGABLE PIP & SWAP | #9 FAVORITES
+// ============================================================
+function appendChatMessage(sender, text, isMe) {
+  const box = $("chat-messages");
+  const div = document.createElement("div");
+  div.className = `chat-bubble ${isMe ? "me" : ""}`;
+  div.innerHTML = `<span class="sender">${sender}</span>${text.replace(/</g, "&lt;")}`;
+  box.appendChild(div);
+  box.scrollTop = box.scrollHeight;
+}
+
+function spawnFloatingReaction(text) {
+  const layer = $("reaction-layer");
+  const el = document.createElement("div");
+  el.className = "float-react";
+  el.textContent = text;
+  layer.appendChild(el);
+  setTimeout(() => el.remove(), 2300);
+}
+
+function loadFavorites() {
+  try { return JSON.parse(localStorage.getItem("cc_favorites") || "[]"); } catch { return []; }
+}
+
+function saveFavorites(list) {
+  localStorage.setItem("cc_favorites", JSON.stringify(list.slice(0, 6)));
+  renderFavorites();
+}
+
+function renderFavorites() {
+  const bar = $("favorites-bar");
+  const favs = loadFavorites();
+  bar.innerHTML = "";
+  if (favs.length === 0) {
+    bar.classList.add("hidden");
+    return;
+  }
+  bar.classList.remove("hidden");
+  favs.forEach((fav, idx) => {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "fav-chip";
+    chip.innerHTML = `<span>${fav.room}</span><span class="fav-del" data-del="${idx}">✕</span>`;
+    chip.onclick = (e) => {
+      if (e.target.dataset.del !== undefined) {
+        favs.splice(idx, 1);
+        saveFavorites(favs);
+        return;
+      }
+      $("room-code").value = fav.room;
+      $("room-pass").value = fav.pass;
+      showToast(`Loaded "${fav.room}" — tap button to call`);
+    };
+    bar.appendChild(chip);
+  });
+}
+
+function setupDraggablePip() {
+  const pip = $("local-pip");
+  let dragging = false;
+  let moved = false;
+  let startX = 0, startY = 0, origLeft = 0, origTop = 0;
+
+  pip.addEventListener("pointerdown", (e) => {
+    dragging = true;
+    moved = false;
+    const rect = pip.getBoundingClientRect();
+    startX = e.clientX;
+    startY = e.clientY;
+    origLeft = rect.left;
+    origTop = rect.top;
+    pip.setPointerCapture(e.pointerId);
+  });
+
+  pip.addEventListener("pointermove", (e) => {
+    if (!dragging) return;
+    const dx = e.clientX - startX;
+    const dy = e.clientY - startY;
+    if (Math.abs(dx) > 5 || Math.abs(dy) > 5) moved = true;
+    if (!moved) return;
+    const maxX = window.innerWidth - pip.offsetWidth - 8;
+    const maxY = window.innerHeight - pip.offsetHeight - 100;
+    const nx = Math.max(8, Math.min(maxX, origLeft + dx));
+    const ny = Math.max(64, Math.min(maxY, origTop + dy));
+    pip.style.right = "auto";
+    pip.style.left = `${nx}px`;
+    pip.style.top = `${ny}px`;
+  });
+
+  pip.addEventListener("pointerup", () => {
+    dragging = false;
+    if (!moved) {
+      // Tap-to-Swap local & primary remote video
+      const firstRemote = Array.from(activeCalls.values()).find((x) => x.connected);
+      if (firstRemote && firstRemote.videoEl.srcObject && $("local-video").srcObject) {
+        const tmp = firstRemote.videoEl.srcObject;
+        firstRemote.videoEl.srcObject = $("local-video").srcObject;
+        $("local-video").srcObject = tmp;
+        state.swappedView = !state.swappedView;
+      }
+    }
+  });
+}
+
+// ============================================================
+// UI SYNC & EVENT BINDING
 // ============================================================
 function setLobbyMode(mode) {
   state.mode = mode;
@@ -556,8 +925,8 @@ function setLobbyMode(mode) {
   $("start-call-btn").textContent = mode === "create" ? "Create Private Room" : "Join Private Room";
   $("mode-helper-text").textContent =
     mode === "create"
-      ? "You host the room. Share the invite link or code so others join you directly."
-      : "Enter the exact Room Name and Passcode from the Host to join their call.";
+      ? "Auto Guard adjusts FPS & bitrate automatically when signal drops."
+      : "Enter the exact Room Name and Passcode from the Host to join directly.";
 }
 
 function updateHeaderFilterLabel() {
@@ -578,6 +947,12 @@ function syncNoiseCancelUI() {
   audioEngine.setEnabled(state.noiseCancel);
   $("lobby-nc-btn").classList.toggle("active", state.noiseCancel);
   $("call-nc-btn").classList.toggle("active", state.noiseCancel);
+}
+
+function syncRingLightUI() {
+  $("ring-light-overlay").classList.toggle("hidden", !state.ringLight);
+  $("lobby-ring-btn").classList.toggle("active", state.ringLight);
+  $("call-ring-btn").classList.toggle("active", state.ringLight);
 }
 
 function renderFilterStrip(category = "all") {
@@ -602,11 +977,14 @@ function renderFilterStrip(category = "all") {
   });
 }
 
-// Deep Link callback from MainActivity.kt (clearcall://join?room=...&pass=...)
 window.onClearCallDeepLink = (payload) => {
   if (!payload || !payload.room) return;
   $("room-code").value = payload.room;
   if (payload.pass) $("room-pass").value = payload.pass;
+  if (payload.m) {
+    localStorage.setItem("cc_metered_url", payload.m);
+    $("metered-api-url").value = payload.m;
+  }
   setLobbyMode("join");
   showToast(`Invite loaded for room "${payload.room}"`);
 };
@@ -615,7 +993,7 @@ function bindEvents() {
   $("display-name").value = state.displayName;
   $("room-code").value = state.roomCode;
   $("room-pass").value = state.passcode;
-
+  $("metered-api-url").value = localStorage.getItem("cc_metered_url") || "";
   $("turn-url").value = localStorage.getItem("cc_turn_url") || "";
   $("turn-user").value = localStorage.getItem("cc_turn_user") || "";
   $("turn-pass").value = localStorage.getItem("cc_turn_pass") || "";
@@ -624,12 +1002,19 @@ function bindEvents() {
   $("tab-join").onclick = () => setLobbyMode("join");
 
   $("gen-code-btn").onclick = () => {
-    const pin = String(Math.floor(1000 + Math.random() * 9000));
-    $("room-pass").value = pin;
-    if (!$("room-code").value.trim()) {
-      $("room-code").value = `room${Math.floor(10 + Math.random() * 89)}`;
-    }
-    showToast("Generated private passcode");
+    $("room-pass").value = String(Math.floor(1000 + Math.random() * 9000));
+    if (!$("room-code").value.trim()) $("room-code").value = `room${Math.floor(10 + Math.random() * 89)}`;
+    showToast("Generated passcode");
+  };
+
+  $("save-fav-btn").onclick = () => {
+    const room = normalizeRoom($("room-code").value);
+    const pass = ($("room-pass").value || "").trim();
+    if (!room || !pass) return showToast("Enter Room Name & Passcode first");
+    const favs = loadFavorites().filter((f) => f.room !== room);
+    favs.unshift({ room, pass });
+    saveFavorites(favs);
+    showToast(`Saved "${room}" shortcut`);
   };
 
   document.querySelectorAll("#lobby-signal-mode .sig-opt").forEach((btn) => {
@@ -640,26 +1025,26 @@ function bindEvents() {
   $("end-btn").onclick = endCall;
   $("wait-share-btn").onclick = shareRoomInvite;
   $("top-share-btn").onclick = shareRoomInvite;
-
-  const toggleEnhance = () => {
-    state.autoEnhance = !state.autoEnhance;
-    syncEnhanceUI();
-    showToast(`Auto-Enhance ${state.autoEnhance ? "ON" : "OFF"}`);
+  $("top-pip-btn").onclick = () => {
+    if (window.AndroidBridge && window.AndroidBridge.enterPip) {
+      window.AndroidBridge.enterPip();
+    } else {
+      showToast("Floating window works in Android APK");
+    }
   };
+
+  const toggleEnhance = () => { state.autoEnhance = !state.autoEnhance; syncEnhanceUI(); };
   $("lobby-enhance-btn").onclick = toggleEnhance;
   $("call-enhance-btn").onclick = toggleEnhance;
-  $("sheet-enhance-toggle").onchange = (e) => {
-    state.autoEnhance = e.target.checked;
-    syncEnhanceUI();
-  };
+  $("sheet-enhance-toggle").onchange = (e) => { state.autoEnhance = e.target.checked; syncEnhanceUI(); };
 
-  const toggleNC = () => {
-    state.noiseCancel = !state.noiseCancel;
-    syncNoiseCancelUI();
-    showToast(`Noise Cancellation ${state.noiseCancel ? "ON" : "OFF"}`);
-  };
+  const toggleNC = () => { state.noiseCancel = !state.noiseCancel; syncNoiseCancelUI(); };
   $("lobby-nc-btn").onclick = toggleNC;
   $("call-nc-btn").onclick = toggleNC;
+
+  const toggleRing = () => { state.ringLight = !state.ringLight; syncRingLightUI(); };
+  $("lobby-ring-btn").onclick = toggleRing;
+  $("call-ring-btn").onclick = toggleRing;
 
   const flipCam = async () => {
     state.facingMode = state.facingMode === "user" ? "environment" : "user";
@@ -670,18 +1055,14 @@ function bindEvents() {
 
   $("mute-btn").onclick = () => {
     state.micMuted = !state.micMuted;
-    if (outboundStream) outboundStream.getAudioTracks().forEach((t) => (t.enabled = !state.micMuted));
+    syncOutboundTracks();
     $("mute-btn").classList.toggle("off", state.micMuted);
-    showToast(state.micMuted ? "Microphone muted" : "Microphone on");
   };
 
   $("cam-btn").onclick = () => {
     state.camOff = !state.camOff;
-    if (outboundStream) {
-      outboundStream.getVideoTracks().forEach((t) => (t.enabled = !state.camOff && state.signalMode !== "audio"));
-    }
+    syncOutboundTracks();
     $("cam-btn").classList.toggle("off", state.camOff);
-    showToast(state.camOff ? "Camera off" : "Camera on");
   };
 
   $("speaker-btn").onclick = () => {
@@ -693,12 +1074,36 @@ function bindEvents() {
 
   $("signal-cycle-btn").onclick = () => {
     const order = ["auto", "weak", "audio"];
-    const next = order[(order.indexOf(state.signalMode) + 1) % order.length];
-    applySignalMode(next);
-    showToast(`Signal Mode: ${next.toUpperCase()}`);
+    applySignalMode(order[(order.indexOf(state.signalMode) + 1) % order.length]);
   };
 
-  // Filter Sheet + Hold-to-Compare Original
+  // Chat & Quick Reactions
+  $("call-chat-btn").onclick = () => {
+    $("chat-sheet").classList.remove("hidden");
+    $("chat-unread-dot").classList.add("hidden");
+  };
+  $("close-chat-sheet").onclick = () => $("chat-sheet").classList.add("hidden");
+  $("chat-backdrop").onclick = () => $("chat-sheet").classList.add("hidden");
+
+  const sendChat = () => {
+    const text = ($("chat-input").value || "").trim();
+    if (!text) return;
+    $("chat-input").value = "";
+    appendChatMessage("You", text, true);
+    broadcastData({ type: "chat", sender: state.displayName || "Caller", text });
+  };
+  $("chat-send-btn").onclick = sendChat;
+  $("chat-input").addEventListener("keydown", (e) => { if (e.key === "Enter") sendChat(); });
+
+  document.querySelectorAll(".react-chip").forEach((btn) => {
+    btn.onclick = () => {
+      const label = btn.dataset.react;
+      spawnFloatingReaction(`You: ${label}`);
+      broadcastData({ type: "react", sender: state.displayName || "Caller", label });
+    };
+  });
+
+  // Filter Sheet
   const openFilters = () => $("filter-sheet").classList.remove("hidden");
   const closeFilters = () => $("filter-sheet").classList.add("hidden");
   $("open-lobby-filters-btn").onclick = openFilters;
@@ -743,23 +1148,28 @@ function bindEvents() {
   };
 
   $("save-settings-btn").onclick = () => {
+    localStorage.setItem("cc_metered_url", $("metered-api-url").value.trim());
     localStorage.setItem("cc_turn_url", $("turn-url").value.trim());
     localStorage.setItem("cc_turn_user", $("turn-user").value.trim());
     localStorage.setItem("cc_turn_pass", $("turn-pass").value.trim());
     closeSettings();
-    showToast("Settings saved");
+    showToast("Settings saved!");
   };
+
+  setupDraggablePip();
 }
 
 window.addEventListener("DOMContentLoaded", async () => {
   bindEvents();
+  renderFavorites();
   setLobbyMode("create");
   renderFilterStrip("all");
   syncEnhanceUI();
   syncNoiseCancelUI();
+  syncRingLightUI();
   try {
     await initCameraAndAudio();
-  } catch (err) {
+  } catch (_) {
     showToast("Allow Camera & Microphone permission.");
   }
 });
